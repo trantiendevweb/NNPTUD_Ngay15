@@ -1,31 +1,35 @@
-let mongoose = require('mongoose');
-let categorySchema = new mongoose.Schema({
-    name:{
-        type:String,
-        unique:[true,"title khong duoc trung"],
-        required:[true,"title khong duoc rong"]
+const mongoose = require('mongoose');
+
+const categorySchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      unique: [true, 'name khong duoc trung'],
+      required: [true, 'name khong duoc rong'],
+      trim: true
     },
-    slug:{
-        type:String,
-        unique:[true,"slug khong duoc trung"],
-        required:[true,"slug khong duoc rong"]
+    slug: {
+      type: String,
+      unique: [true, 'slug khong duoc trung'],
+      required: [true, 'slug khong duoc rong'],
+      trim: true
     },
-    description:{
-        type:String,
-        default:""
+    description: {
+      type: String,
+      default: ''
     },
-    image:{
-        type:String,
-        default:"https://i.imgur.com/ZANVnHE.jpeg"
+    image: {
+      type: String,
+      default: 'https://i.imgur.com/ZANVnHE.jpeg'
+    },
+    isDeleted: {
+      type: Boolean,
+      default: false
     }
-    ,
-    isDeleted:{
-        type:Boolean,
-        default:false
-    }
-},{
-    timestamps:true
-})
-module.exports = new mongoose.model(
-    'category',categorySchema
-)
+  },
+  {
+    timestamps: true
+  }
+);
+
+module.exports = mongoose.model('Category', categorySchema);

@@ -1,27 +1,25 @@
 var express = require('express');
 var router = express.Router();
 const slugify = require('slugify');
-const { getPool } = require('../db/mysql');
+const mongoose = require('mongoose');
+const Category = require('../schemas/categories');
 
-function toCategoryResponse(row) {
+function toCategoryResponse(doc) {
   return {
-    id: row.id,
-    name: row.name,
-    slug: row.slug,
-    description: row.description,
-    image: row.image,
-    isDeleted: Boolean(row.is_deleted),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at
+    id: doc._id.toString(),
+    name: doc.name,
+    slug: doc.slug,
+    description: doc.description,
+    image: doc.image,
+    isDeleted: Boolean(doc.isDeleted),
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt
   };
 }
 
 router.get('/', async function (req, res, next) {
   try {
-    const pool = getPool();
-    const [rows] = await pool.query(
-      'SELECT id, name, slug, description, image, is_deleted, created_at, updated_at FROM categories WHERE is_deleted = 0 ORDER BY id DESC'
-    );
+    const rows = await Category.find({ isDeleted: false }).sort({ createdAt: -1 });
     res.send(rows.map(toCategoryResponse));
   } catch (error) {
     res.status(500).send({ message: error.message });
@@ -30,22 +28,17 @@ router.get('/', async function (req, res, next) {
 
 router.get('/:id', async function (req, res, next) {
   try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = req.params.id;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(404).send({ message: 'ID NOT FOUND' });
     }
 
-    const pool = getPool();
-    const [rows] = await pool.query(
-      'SELECT id, name, slug, description, image, is_deleted, created_at, updated_at FROM categories WHERE id = ? AND is_deleted = 0',
-      [id]
-    );
-
-    if (rows.length === 0) {
+    const row = await Category.findOne({ _id: id, isDeleted: false });
+    if (!row) {
       return res.status(404).send({ message: 'ID NOT FOUND' });
     }
 
-    res.send(toCategoryResponse(rows[0]));
+    res.send(toCategoryResponse(row));
   } catch (error) {
     res.status(404).send({ message: error.message });
   }
@@ -67,19 +60,16 @@ router.post('/', async function (req, res, next) {
       strict: false
     });
 
-    const pool = getPool();
-    const [insertResult] = await pool.query(
-      'INSERT INTO categories (name, slug, description, image) VALUES (?, ?, ?, ?)',
-      [name, slug, description, image]
-    );
+    const row = await Category.create({
+      name: String(name).trim(),
+      slug,
+      description,
+      image
+    });
 
-    const [rows] = await pool.query(
-      'SELECT id, name, slug, description, image, is_deleted, created_at, updated_at FROM categories WHERE id = ?',
-      [insertResult.insertId]
-    );
-    res.status(201).send(toCategoryResponse(rows[0]));
+    res.status(201).send(toCategoryResponse(row));
   } catch (error) {
-    if (error.code === 'ER_DUP_ENTRY') {
+    if (error && error.code === 11000) {
       return res.status(400).send({ message: 'name or slug already exists' });
     }
     res.status(400).send({ message: error.message });
@@ -88,62 +78,48 @@ router.post('/', async function (req, res, next) {
 
 router.put('/:id', async function (req, res, next) {
   try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = req.params.id;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(404).send({ message: 'ID NOT FOUND' });
     }
 
-    const fields = [];
-    const values = [];
+    const payload = {};
 
     if (req.body.name !== undefined) {
-      fields.push('name = ?');
-      values.push(req.body.name);
+      payload.name = req.body.name;
 
-      fields.push('slug = ?');
-      values.push(
-        slugify(String(req.body.name), {
-          replacement: '-',
-          remove: undefined,
-          lower: true,
-          strict: false
-        })
-      );
+      payload.slug = slugify(String(req.body.name), {
+        replacement: '-',
+        remove: undefined,
+        lower: true,
+        strict: false
+      });
     }
 
     if (req.body.description !== undefined) {
-      fields.push('description = ?');
-      values.push(req.body.description);
+      payload.description = req.body.description;
     }
 
     if (req.body.image !== undefined) {
-      fields.push('image = ?');
-      values.push(req.body.image);
+      payload.image = req.body.image;
     }
 
-    if (fields.length === 0) {
+    if (Object.keys(payload).length === 0) {
       return res.status(400).send({ message: 'No data to update' });
     }
 
-    values.push(id);
-
-    const pool = getPool();
-    const [updateResult] = await pool.query(
-      `UPDATE categories SET ${fields.join(', ')} WHERE id = ? AND is_deleted = 0`,
-      values
+    const row = await Category.findOneAndUpdate(
+      { _id: id, isDeleted: false },
+      payload,
+      { new: true, runValidators: true }
     );
-
-    if (updateResult.affectedRows === 0) {
+    if (!row) {
       return res.status(404).send({ message: 'ID NOT FOUND' });
     }
 
-    const [rows] = await pool.query(
-      'SELECT id, name, slug, description, image, is_deleted, created_at, updated_at FROM categories WHERE id = ?',
-      [id]
-    );
-    res.send(toCategoryResponse(rows[0]));
+    res.send(toCategoryResponse(row));
   } catch (error) {
-    if (error.code === 'ER_DUP_ENTRY') {
+    if (error && error.code === 11000) {
       return res.status(400).send({ message: 'name or slug already exists' });
     }
     res.status(400).send({ message: error.message });
@@ -152,26 +128,21 @@ router.put('/:id', async function (req, res, next) {
 
 router.delete('/:id', async function (req, res, next) {
   try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = req.params.id;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(404).send({ message: 'ID NOT FOUND' });
     }
 
-    const pool = getPool();
-    const [updateResult] = await pool.query(
-      'UPDATE categories SET is_deleted = 1 WHERE id = ? AND is_deleted = 0',
-      [id]
+    const row = await Category.findOneAndUpdate(
+      { _id: id, isDeleted: false },
+      { isDeleted: true },
+      { new: true }
     );
-
-    if (updateResult.affectedRows === 0) {
+    if (!row) {
       return res.status(404).send({ message: 'ID NOT FOUND' });
     }
 
-    const [rows] = await pool.query(
-      'SELECT id, name, slug, description, image, is_deleted, created_at, updated_at FROM categories WHERE id = ?',
-      [id]
-    );
-    res.send(toCategoryResponse(rows[0]));
+    res.send(toCategoryResponse(row));
   } catch (error) {
     res.status(404).send({ message: error.message });
   }

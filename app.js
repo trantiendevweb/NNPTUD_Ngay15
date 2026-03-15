@@ -3,20 +3,21 @@ var express = require('express');
 var path = require('path');
 var cookieParser = require('cookie-parser');
 var logger = require('morgan');
+const mongoose = require('mongoose');
 require('dotenv').config({ quiet: true });
-const { initMySQL } = require('./db/mysql');
+const { initMongo } = require('./db/mongo');
 
 var indexRouter = require('./routes/index');
 var usersRouter = require('./routes/users');
 
 var app = express();
-const mysqlReady = initMySQL();
-mysqlReady
+const mongoReady = initMongo();
+mongoReady
   .then(() => {
-    console.log('MySQL connected');
+    console.log('MongoDB connected');
   })
   .catch((error) => {
-    console.error('MySQL init error:', error.message);
+    console.error('MongoDB init error:', error.message);
   });
 
 // view engine setup
@@ -28,17 +29,37 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
 app.use(express.static(path.join(__dirname, 'public')));
-app.use(async function (req, res, next) {
-  try {
-    await mysqlReady;
-    next();
-  } catch (error) {
-    next(error);
-  }
-});
 
 app.use('/', indexRouter);
 app.use('/users', usersRouter);
+
+app.get('/api/v1/status', function (req, res, next) {
+  const readyState = mongoose.connection.readyState;
+  const readyMap = {
+    0: 'disconnected',
+    1: 'connected',
+    2: 'connecting',
+    3: 'disconnecting'
+  };
+
+  res.send({
+    status: readyState === 1 ? 'ok' : 'error',
+    service: 'nnptud-c3',
+    database: 'mongodb',
+    databaseState: readyMap[readyState] || 'unknown',
+    timestamp: new Date().toISOString()
+  });
+});
+
+app.use('/api/v1', async function (req, res, next) {
+  try {
+    await mongoReady;
+    next();
+  } catch (error) {
+    res.status(500).send({ message: `MongoDB is not connected: ${error.message}` });
+  }
+});
+
 app.use('/api/v1/products', require('./routes/products'));
 app.use('/api/v1/categories', require('./routes/categories'));
 
